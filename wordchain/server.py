@@ -51,6 +51,10 @@ class RoomState:
     # 시간제한(초): 5, 10 등
     time_limit_sec: int = 10
     game_active: bool = False
+    
+    # 단어 길이 제한
+    min_len: int = 2
+    max_len: int = 6   
 
     # 타이머 관리
     timer_task: Optional[asyncio.Task] = None
@@ -152,7 +156,14 @@ async def arm_timer(room_id: str):
 
 
 def validate_move(room: RoomState, word: str) -> Optional[str]:
+    
     w = normalize_word(word)
+    # 길이 제한
+    if len(w) < room.min_len:
+        return f"{room.min_len}글자 이상 단어만 가능해요."
+    if room.max_len > 0 and len(w) > room.max_len:
+        return f"{room.max_len}글자 이하 단어만 가능해요."
+    
     if not HANGUL_RE.match(w):
         return "한글 2글자 이상 단어만 가능해요."
     if room.current_word:
@@ -188,6 +199,9 @@ async def ws_endpoint(websocket: WebSocket):
         "players": room.players,
         "turnPlayer": current_player(room),
         "timeLimitSec": room.time_limit_sec,
+        "minLen": room.min_len,
+        "maxLen": room.max_len,
+        "gameActive": room.game_active,
         "deadlineMs": int(room.deadline_ts * 1000) if room.deadline_ts else None,
         "log": [f"[시스템] '{room_id}' 방 접속: {name}"],
     }, ensure_ascii=False))
@@ -223,7 +237,27 @@ async def ws_endpoint(websocket: WebSocket):
                 if room.game_active:
                     await arm_timer(room_id)
                 continue
+            
+            # 길이 제한 설정: {type:"set_word_limit", min:2, max:6}
+            if msg_type == "set_word_limit":
+                min_len = int(data.get("min", 2))
+                max_len = int(data.get("max", 6))
 
+                if min_len < 2 or max_len < min_len or max_len > 20:
+                    await websocket.send_text(json.dumps({"type":"error","message":"허용 범위: min>=2, max>=min, max<=20"}, ensure_ascii=False))
+                    continue
+
+                room.min_len = min_len
+                room.max_len = max_len
+
+                await broadcast(room_id, {
+                    "type": "config",
+                    "minLen": room.min_len,
+                    "maxLen": room.max_len,
+                    "log": [f"[시스템] 단어 길이 제한: {min_len}~{max_len}글자"],
+                })
+                continue
+            
             if msg_type == "reset":
                 room.current_word = ""
                 room.used.clear()
@@ -239,19 +273,24 @@ async def ws_endpoint(websocket: WebSocket):
                     "players": room.players,
                     "turnPlayer": current_player(room),
                     "timeLimitSec": room.time_limit_sec,
+                    "minLen": room.min_len,
+                    "maxLen": room.max_len,
                     "deadlineMs": None,
+                    "gameActive": room.game_active,
                     "log": [f"[시스템] {name} 님이 리셋했습니다."],
                 })
                 continue
 
             if msg_type == "start":
                 start_word = normalize_word(data.get("word", ""))
-                # 시작은 current_word 없는 상태 기준으로 검증
-                err = validate_move(RoomState(), start_word)
+                
+                #  방 설정 반영한 검증으로 변경
+                tmp_room = RoomState(min_len=room.min_len, max_len=room.max_len)
+                err = validate_move(tmp_room, start_word)
                 if err:
                     await websocket.send_text(json.dumps({"type": "error", "message": err}, ensure_ascii=False))
                     continue
-
+                
                 room.current_word = start_word
                 room.used = {start_word}
                 room.game_active = True
@@ -265,7 +304,10 @@ async def ws_endpoint(websocket: WebSocket):
                     "players": room.players,
                     "turnPlayer": current_player(room),
                     "timeLimitSec": room.time_limit_sec,
+                    "minLen": room.min_len,
+                    "maxLen": room.max_len,
                     "deadlineMs": None,
+                    "gameActive": room.game_active,
                     "log": [f"[시스템] 게임 시작: {name} → {start_word}"],
                 })
 
@@ -308,7 +350,10 @@ async def ws_endpoint(websocket: WebSocket):
                     "players": room.players,
                     "turnPlayer": current_player(room),
                     "timeLimitSec": room.time_limit_sec,
+                    "minLen": room.min_len,
+                    "maxLen": room.max_len,
                     "deadlineMs": None,
+                    "gameActive": room.game_active,
                     "log": [f"{name}: {word}"],
                 })
 

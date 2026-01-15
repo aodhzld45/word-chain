@@ -153,23 +153,38 @@
         <span class="pill">방 <b id="roomText">-</b></span>
       </div>
     </div>
-    <div class="sub">같은 네트워크에서 실시간으로 끝말잇기를 진행합니다. (FastAPI + WebSocket)</div>
 
     <div class="row">
-      <span class="pill">상태 <b id="statusText">미접속</b></span>
-      <span class="pill">현재 턴 <b id="turnText">-</b></span>
-      <span class="pill">남은 시간 <b id="timerText">-</b></span>
-      <span class="pill">사용 단어 <b id="usedText">0</b></span>
+      <div style="margin-left:auto; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+        <span class="pill">상태 <b id="statusText">미접속</b></span>
+        <span class="pill">현재 턴 <b id="turnText">-</b></span>
+        <span class="pill">남은 시간 <b id="timerText">-</b></span>
+        <span class="pill">사용 단어 <b id="usedText">0</b></span>
+        <span class="pill">글자 제한 <b id="lenText">-</b></span>
+      </div>  
+      <div style="margin-left:auto; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+        <span class="pill">
+          제한시간
+          <select id="limitSelect" title="시간 제한">
+            <option value="5">5초</option>
+            <option value="10" selected>10초</option>
+            <option value="15">15초</option>
+          </select>
+        </span>
 
-      <span class="pill">
-        제한시간
-        <select id="limitSelect" title="시간 제한">
-          <option value="5">5초</option>
-          <option value="10" selected>10초</option>
-          <option value="15">15초</option>
-        </select>
-      </span>
+        <span class="pill">
+          글자 수 조정
+          <select id="lenSelect" title="글자 수 제한">
+            <option value="2,3" selected>2~3</option>
+            <option value="2,6">2~6</option>
+            <option value="3,5">3~5</option>
+            <option value="4,4">4~4</option>
+          </select>
+        </span>
+      </div>
     </div>
+
+
 
     <div class="big" id="currentWord">시작 단어 없음</div>
     <div class="hint">다음은 <b id="needChar">-</b>(으)로 시작</div>
@@ -243,6 +258,8 @@
   const sendBtn = $("sendBtn");
 
   const limitSelect = $("limitSelect");
+  const lenSelect = $("lenSelect")
+  const lenText = $("lenText");
 
   let ws = null;
   let deadlineMs = null;
@@ -303,6 +320,21 @@
       timerText.textContent = "-";
     }
 
+    if (data.minLen != null && data.maxLen != null) {
+      lenText.textContent = `${data.minLen}~${data.maxLen}`;
+    }
+
+    // 서버가 보내준 글자 제한을 select에 반영
+    if (data.minLen && data.maxLen) {
+      const v = `${data.minLen},${data.maxLen}`;
+      // 해당 옵션이 존재할 때만 반영
+      if ([...lenSelect.options].some(o => o.value === v)) {
+        lenSelect.value = v;
+      }
+    }
+
+
+
     if (Array.isArray(log) && log.length) {
       for (const line of log) appendLog(line);
     }
@@ -321,8 +353,12 @@
       setError("");
       appendLog(`[시스템] 서버 접속: ${url}`);
 
-      // 접속 직후 시간 제한 설정을 서버에 반영(선택)
+      // 접속 직후 시간 제한, 글자수 제한 설정을 서버에 반영
       send("set_time_limit", { seconds: parseInt(limitSelect.value, 10) });
+
+      const [minLen, maxLen] = lenSelect.value.split(",").map(Number);
+      send("set_word_limit", { min: minLen, max: maxLen });
+
     };
 
     ws.onmessage = (ev) => {
@@ -333,11 +369,22 @@
       } else if (data.type === "log") {
         setState({ log: data.log });
       } else if (data.type === "config") {
-        appendLog(`[시스템] 시간 제한: ${data.timeLimitSec ?? "?"}초`);
+        if (data.timeLimitSec != null) {
+          appendLog(`[시스템] 시간 제한: ${data.timeLimitSec}초`);
+        }
+        if (data.minLen != null && data.maxLen != null) {
+          appendLog(`[시스템] 글자 제한: ${data.minLen}~${data.maxLen}글자`);
+          lenText.textContent = `${data.minLen}~${data.maxLen}`;
+        }
+        if (Array.isArray(data.log)) {
+          for (const line of data.log) appendLog(line);
+        }
       } else if (data.type === "turn") {
         // 턴 시작 + 타이머
         turnText.textContent = data.turnPlayer ?? "-";
         setBadge(true);
+
+
         if (data.deadlineMs) startCountdown(data.deadlineMs);
       } else if (data.type === "game_over") {
         // 패배 표시(핵심)
@@ -377,6 +424,11 @@
   // 시간 제한 변경은 한 번만 등록
   limitSelect.addEventListener("change", () => {
     send("set_time_limit", { seconds: parseInt(limitSelect.value, 10) });
+  });
+
+  lenSelect.addEventListener("change", () => {
+    const [minLen, maxLen] = lenSelect.value.split(",").map(Number);
+    send("set_word_limit", { min: minLen, max: maxLen });
   });
 
   connectBtn.addEventListener("click", () => {
