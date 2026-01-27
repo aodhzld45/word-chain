@@ -40,6 +40,15 @@ _DUEUM_R = {
     "리": "이",
 }
 
+_DUEUM_R_TO_N = {
+    "라": "나",
+    "래": "내",
+    "로": "노",
+    "뢰": "뇌",
+    "루": "누",
+    "르": "느",
+}
+
 def dueum_variants(first_syllable: str) -> set[str]:
     """
     단어 '첫 음절'에 대해 두음법칙으로 허용되는 대체 음절들을 반환.
@@ -51,6 +60,8 @@ def dueum_variants(first_syllable: str) -> set[str]:
         variants.add(_DUEUM_N[s])
     if s in _DUEUM_R:
         variants.add(_DUEUM_R[s])
+    if s in _DUEUM_R_TO_N:
+        variants.add(_DUEUM_R_TO_N[s])
     return variants
 
 def match_first_with_dueum(expected: str, actual_first: str, allow_dueum: bool = True) -> bool:
